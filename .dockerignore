@@ -1,0 +1,14 @@
+.git
+.venv
+.env
+.env.*
+!.env.example
+__pycache__
+.idea
+.cursor
+.claude
+.DS_Store
+docs
+client/node_modules
+client/dist
+static/temp

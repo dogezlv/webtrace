@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, nextTick } from 'vue'
 import { useGeneration } from '@/stores/generationStore.js'
+import { applyPageStyle, styleFromTag, STARTER_PAGE_HTML } from '@/lib/pageHtml.js'
 
 /**
  * Node Store - Manages the node structure for the design application
@@ -74,6 +75,7 @@ export const useNode = defineStore('nodes', () => {
   // Payloads and temporary data
   const selectionPayload = ref({})
   const addAltImgPayload = ref({})
+  const addAltHtmlPayload = ref({})
   const requestCanvasData = ref({ status: false })
 
   // Canvas data promise resolver
@@ -366,7 +368,16 @@ export const useNode = defineStore('nodes', () => {
    * @param {string|null} nodeId - Node ID
    * @returns {Object} New alt object
    */
-  function createAlt(altObj, nodeBranchId, index, posX, posY, prevAltId = null, nodeId = null) {
+  function createAlt(
+    altObj,
+    nodeBranchId,
+    index,
+    posX,
+    posY,
+    prevAltId = null,
+    nodeId = null,
+    options = {},
+  ) {
     return {
       id: generateId('alt', index),
       position: { x: posX, y: posY },
@@ -379,6 +390,8 @@ export const useNode = defineStore('nodes', () => {
       z: 1000,
       properties: altObj,
       visible: true,
+      artifactType: options.artifactType || 'html',
+      htmlContent: options.htmlContent || '',
 
       history: {
         undoStack: [],
@@ -485,6 +498,102 @@ export const useNode = defineStore('nodes', () => {
     }
   }
 
+  async function generateHtmlVariant(properties, propsAltered, altId, sourceHtml) {
+    try {
+      const props = Array.isArray(properties) ? properties : [properties]
+      const styles = props
+        .map((prop) => styleFromTag(prop?.propName || propsAltered, prop?.tag))
+        .filter(Boolean)
+      let html = null
+
+      if (styles.length === props.length && styles.length > 0) {
+        html = sourceHtml
+        for (const style of styles) {
+          html = applyPageStyle(html, style)
+        }
+      } else {
+        const descriptors = props.map((prop) => prop?.tag).filter(Boolean).join(', ')
+        const prompt = generationStore.pagePromptFromAttributes(propsAltered, descriptors)
+        html = await generationStore.editHtmlPage({
+          html: sourceHtml,
+          prompt,
+          altId,
+        })
+      }
+
+      if (html) {
+        const target = findAlt(altId)
+        if (target) {
+          target.artifactType = 'html'
+          target.htmlContent = html
+        }
+        addAltHtmlPayload.value = { html, altId, ts: Date.now() }
+        lastSelectedIndex.value = altId
+      }
+      return html
+    } catch (error) {
+      console.error('HTML generation failed:', error)
+      return null
+    }
+  }
+
+  async function createHtmlAlt({
+    prompt,
+    htmlContent = '',
+    posX,
+    posY,
+    useStarter = false,
+  } = {}) {
+    const centerX = posX ?? INITIAL_NODE_X
+    const centerY = posY ?? INITIAL_NODE_Y
+    addNodeBranch()
+    addNode(currentBranchId.value, centerX, centerY)
+    const branch = nodeBranchList.value.find((b) => b.id === currentBranchId.value)
+    const node = branch?.nodes.find((n) => n.id === currentNodeId.value)
+    if (!branch || !node) return null
+
+    const initialHtml = useStarter
+      ? STARTER_PAGE_HTML
+      : htmlContent || ''
+
+    const newAlt = createAlt(
+      [],
+      currentBranchId.value,
+      0,
+      centerX,
+      centerY,
+      null,
+      currentNodeId.value,
+      { artifactType: 'html', htmlContent: initialHtml },
+    )
+    branch.parents.push(newAlt.id)
+    branch.steps.push([newAlt.id])
+    node.alts.push(newAlt)
+    // Use the reactive proxy from the store, not the plain object reference
+    const liveAlt = node.alts[node.alts.length - 1]
+
+    lastSelectedIndex.value = liveAlt.id
+    selectedIndices.value = [liveAlt.id]
+
+    if (useStarter || htmlContent) {
+      addAltHtmlPayload.value = { html: liveAlt.htmlContent, altId: liveAlt.id, ts: Date.now() }
+      return liveAlt
+    }
+
+    const html = await generationStore.generateHtmlPage({
+      prompt:
+        prompt ||
+        'Landing page with hero, short copy, and one primary CTA.',
+      altId: liveAlt.id,
+    })
+    if (html) {
+      liveAlt.htmlContent = html
+      addAltHtmlPayload.value = { html, altId: liveAlt.id, ts: Date.now() }
+      lastSelectedIndex.value = liveAlt.id
+    }
+    return liveAlt
+  }
+
   /**
    * Get object properties from image
    * This extracted function handles common object detection logic
@@ -535,6 +644,7 @@ export const useNode = defineStore('nodes', () => {
     propsAltered = '',
     adjObjectText = '',
     objectText = '',
+    options = {},
   ) {
     // Find relevant branch and nodes
     const branch = nodeBranchList.value.find((b) => b.id === nodeBranchId)
@@ -547,16 +657,20 @@ export const useNode = defineStore('nodes', () => {
       return null
     }
 
+    const prevAlt = prevAltId ? prevNode.alts.find((alt) => alt.id === prevAltId) : null
+    const artifactType = options.artifactType || prevAlt?.artifactType || 'html'
+
     // Create the new alt object
-    const newAlt = createAlt([altObj], nodeBranchId, index, posX, posY, prevAltId, nextNodeId)
+    const newAlt = createAlt([altObj], nodeBranchId, index, posX, posY, prevAltId, nextNodeId, {
+      artifactType,
+      htmlContent: options.htmlContent || (artifactType === 'html' ? prevAlt?.htmlContent || '' : ''),
+    })
 
     // Handle alt with previous connection
     if (prevAltId) {
       if (newNode) {
         // Add to new node
         newNode.alts.push(newAlt)
-        const prevAlt = prevNode.alts.find((alt) => alt.id === prevAltId)
-
         if (prevAlt) {
           // Create bidirectional links between alts
           const edge = { fromAltId: prevAltId, toAltId: newAlt.id }
@@ -566,8 +680,17 @@ export const useNode = defineStore('nodes', () => {
         }
       }
 
-      // Generate image if properties are specified
-      if (propsAltered && adjObjectText && objectText) {
+      if (artifactType === 'html' && propsAltered) {
+        const sourceHtml =
+          selectionPayload.value?.htmlContent || prevAlt?.htmlContent || newAlt.htmlContent || ''
+        imgUrl = await generateHtmlVariant(
+          newAlt.properties,
+          propsAltered,
+          newAlt.id,
+          sourceHtml,
+        )
+      } else if (propsAltered && adjObjectText && objectText) {
+        // Generate image if properties are specified
         imgUrl = await generateImage(
           newAlt.properties,
           propsAltered,
@@ -735,13 +858,23 @@ export const useNode = defineStore('nodes', () => {
     currentAltId,
   ) {
     console.log(altObjs)
-    selectionPayload.value = await canvasDataPromise(currentAltId)
     const alt = findAlt(currentAltId)
 
     if (!alt) {
       console.warn(`Alt with ID ${currentAltId} not found`)
       return
     }
+
+    if (alt.artifactType === 'html') {
+      selectionPayload.value = {
+        type: 'html',
+        htmlContent: alt.htmlContent || '',
+        altId: currentAltId,
+      }
+    } else {
+      selectionPayload.value = await canvasDataPromise(currentAltId)
+    }
+
     // Step 2: Set thumbnail and source for all properties, and mark them for history association
     altObjs.forEach((obj) => {
       obj.thumbnail = selectionPayload.value.lassoBoundUrl
@@ -761,6 +894,11 @@ export const useNode = defineStore('nodes', () => {
       .map((obj) => obj.propName)
       .filter((value, index, array) => array.indexOf(value) === index)
       .join(', ')
+
+    if (alt.artifactType === 'html') {
+      await generateHtmlVariant(altObjs, propsAltered, currentAltId, alt.htmlContent || '')
+      return
+    }
 
     // Step 4: Get object properties from image
     const { adjObjectText, objectText } = await getObjectProperties(
@@ -790,7 +928,16 @@ export const useNode = defineStore('nodes', () => {
     currentNodeY,
     currentAltId,
   ) {
-    selectionPayload.value = await canvasDataPromise(currentAltId)
+    const currentAlt = findAlt(currentAltId)
+    if (currentAlt?.artifactType === 'html') {
+      selectionPayload.value = {
+        type: 'html',
+        htmlContent: currentAlt.htmlContent || '',
+        altId: currentAltId,
+      }
+    } else {
+      selectionPayload.value = await canvasDataPromise(currentAltId)
+    }
 
     // Step 2: Find branch and node
     const branch = nodeBranchList.value.find((b) => b.id === nodeBranchId)
@@ -812,7 +959,6 @@ export const useNode = defineStore('nodes', () => {
     }
 
     // Get the current alt to use its sizing for layout calculations
-    const currentAlt = findAlt(currentAltId)
     const currentNodeWidth = currentAlt?.sizing?.nodeWidth || defaultNodeWidth.value
     const currentNodeHeight = currentAlt?.sizing?.nodeHeight || defaultNodeHeight.value
 
@@ -838,10 +984,19 @@ export const useNode = defineStore('nodes', () => {
       .filter((value, index, array) => array.indexOf(value) === index) // Remove duplicates
       .join(', ')
 
-    const { adjObjectText, objectText } = await getObjectProperties(
-      selectionPayload.value.lassoBoundUrl,
-      propsAltered,
-    )
+    let adjObjectText = ''
+    let objectText = ''
+    if (currentAlt?.artifactType !== 'html') {
+      const detected = await getObjectProperties(
+        selectionPayload.value.lassoBoundUrl,
+        propsAltered,
+      )
+      adjObjectText = detected?.adjObjectText || ''
+      objectText = detected?.objectText || ''
+    } else {
+      adjObjectText = 'page'
+      objectText = 'page'
+    }
 
     // Validate that we got proper object properties before proceeding
     // Step 9: Calculate positions for new alts considering existing ones
@@ -870,9 +1025,14 @@ export const useNode = defineStore('nodes', () => {
           position.x,
           position.y,
           currentAltId,
-          propsAltered,
+          // For HTML parallel, pass only this alt's property so each branch differs
+          currentAlt?.artifactType === 'html' ? altObj.propName : propsAltered,
           adjObjectText,
           objectText,
+          {
+            artifactType: currentAlt?.artifactType === 'html' ? 'html' : 'image',
+            htmlContent: currentAlt?.htmlContent || '',
+          },
         )
       }),
     )
@@ -1080,6 +1240,7 @@ export const useNode = defineStore('nodes', () => {
     currentNodeId,
     currentBranchId,
     addAltImgPayload,
+    addAltHtmlPayload,
     requestCanvasData,
     selectedIndices,
     selectedBranchId,
@@ -1099,6 +1260,8 @@ export const useNode = defineStore('nodes', () => {
     addAlt,
     addMultAlt,
     addOnExistingAlt,
+    createHtmlAlt,
+    findAlt,
 
     // Canvas Data Management
     canvasDataPromise,

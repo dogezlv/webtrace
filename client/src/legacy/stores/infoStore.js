@@ -1,9 +1,21 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { WEB_PALETTE_SEED } from '@/lib/pageHtml.js'
 
 /* simple uid helper */
 function uid() {
   return Date.now() + Math.random().toString(16).slice(2) // millis + random
+}
+
+function withUids(rows) {
+  return rows.map((row) => ({
+    ...row,
+    tags: (row.tags || []).map((tag) => ({
+      uid: tag.uid || uid(),
+      tag: tag.tag,
+      ...(tag.thumbnail ? { thumbnail: tag.thumbnail } : {}),
+    })),
+  }))
 }
 
 export const useInfoStore = defineStore('infoStore', () => {
@@ -13,33 +25,19 @@ export const useInfoStore = defineStore('infoStore', () => {
   const selectedTags = ref([])
   const isPropertyMode = ref(false)
   const lassoTagContent = ref('')
-  const rows = ref([
-    {
-      name: 'Color',
-      color: '#000',
-      tags: [
-        { uid: uid(), tag: 'Cream white' },
-        { uid: uid(), tag: 'Dusty rose' },
-      ],
-    },
-    {
-      name: 'Material',
-      color: '#000',
-      tags: [
-        { uid: uid(), tag: 'Soft velvet' },
-        { uid: uid(), tag: 'Leather' },
-      ],
-    },
-    // {
-    //   name: 'Sleeve Style',
-    //   color: '#000',
-    //   tags: [
-    //     { uid: uid(), tag: 'Lantern Sleeve' },
-    //     { uid: uid(), tag: 'Slim Sleeve' },
-    //     { uid: uid(), tag: 'Kimono Sleeve' },
-    //   ],
-    // },
-  ])
+  const webPaletteReady = ref(true)
+  // Page-first DesignTrace: web palette is the default semantic space
+  const rows = ref(withUids(WEB_PALETTE_SEED))
+
+  const ensureWebPalette = () => {
+    rows.value = withUids(WEB_PALETTE_SEED)
+    selectedTags.value = []
+    propertyTags.value = []
+    isPropertyMode.value = false
+    lassoTagContent.value = ''
+    lassoPropsContent.value = ''
+    webPaletteReady.value = true
+  }
 
   const addRow = () => {
     rows.value.push({
@@ -81,10 +79,12 @@ export const useInfoStore = defineStore('infoStore', () => {
     isPropertyMode,
     lassoTagContent,
     lassoPropsContent,
+    webPaletteReady,
     addRow,
     addTag,
     removeTag,
     removeRow,
     addThumbnailToTag,
+    ensureWebPalette,
   }
 })

@@ -171,6 +171,7 @@
         }"
       >
         <Split style="transform: rotate(90deg)" color="black" :size="15"></Split>
+        <span class="badge bg-secondary me-1">Apply to page</span>
         <!-- Property mode: show individual tag elements -->
         <div v-if="infoStore.isPropertyMode" class="property-tags-container">
           <div

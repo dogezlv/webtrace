@@ -2,6 +2,11 @@ import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
 import { BACKEND_URL } from '@/config.js'
 import { useInfoStore } from '@/stores/infoStore.js'
+import {
+  cleanGeneratedHtml,
+  compactHtmlForPrompt,
+  pagePromptFromAttributes,
+} from '@/lib/pageHtml.js'
 export const useGeneration = defineStore('generation', () => {
   // 'notDragging', 'startDragging', 'finishedDragging'
   const img2imgOut = ref({ src: '' })
@@ -311,6 +316,57 @@ It should return something like “matte surface, dark red, bumpy texture, spher
     }
   }
 
+  async function generateHtmlPage({ prompt, attributes, altId } = {}) {
+    if (altId) startGen(altId)
+    try {
+      textGenStatus.value = 'loading'
+      const response = await fetch(BACKEND_URL + '/generate-page', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, attributes }),
+      })
+      const result = await response.json()
+      if (response.ok) {
+        return cleanGeneratedHtml(result.output)
+      }
+      console.log(result.error)
+      return null
+    } catch (err) {
+      console.log(err.message)
+      return null
+    } finally {
+      textGenStatus.value = 'finished'
+      if (altId) endGen(altId)
+    }
+  }
+
+  async function editHtmlPage({ html, prompt, altId } = {}) {
+    if (altId) startGen(altId)
+    try {
+      textGenStatus.value = 'loading'
+      const response = await fetch(BACKEND_URL + '/edit-page', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          html: compactHtmlForPrompt(html),
+          prompt,
+        }),
+      })
+      const result = await response.json()
+      if (response.ok) {
+        return cleanGeneratedHtml(result.output)
+      }
+      console.log(result.error)
+      return null
+    } catch (err) {
+      console.log(err.message)
+      return null
+    } finally {
+      textGenStatus.value = 'finished'
+      if (altId) endGen(altId)
+    }
+  }
+
   return {
     shouldTriggerT2I,
     triggerT2I,
@@ -342,5 +398,8 @@ It should return something like “matte surface, dark red, bumpy texture, spher
     currentPrompt,
     pendingGeneration,
     promptTemplates,
+    generateHtmlPage,
+    editHtmlPage,
+    pagePromptFromAttributes,
   }
 })

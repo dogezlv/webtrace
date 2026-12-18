@@ -19,11 +19,26 @@
       <button title="Export" class="btn btn-sm ms-2" @click.stop="exportAltToFreeCanv($event)">
         <SquareArrowUpLeft color="gray" :size="20"></SquareArrowUpLeft>
       </button>
-      <button v-show="allUtilStore.isLassoMode" @click="eraseLasso()" class="btn btn-sm ms-2">
+      <button
+        v-show="!isHtmlAlt && allUtilStore.isLassoMode"
+        @click="eraseLasso()"
+        class="btn btn-sm ms-2"
+      >
         <Eraser color="gray" :size="20"></Eraser>
       </button>
-      <button v-show="changeDetected" @click="transform()" class="btn btn-outline-dark btn-sm ms-2">
+      <button
+        v-show="!isHtmlAlt && changeDetected"
+        @click="transform()"
+        class="btn btn-outline-dark btn-sm ms-2"
+      >
         Merge
+      </button>
+      <button
+        v-show="isHtmlAlt && allUtilStore.isToolTip"
+        @click="applyToFullImg()"
+        class="btn btn-outline-dark btn-sm ms-2"
+      >
+        Apply
       </button>
 
       <!-- Undo/Redo Controls -->
@@ -117,8 +132,27 @@
         </div>
       </div>
 
+      <!-- Miniatura de la página (versión a escala en el lienzo) -->
+      <div
+        v-if="isHtmlAlt"
+        class="page-thumb border border-1 rounded rounded-1 shadow-sm"
+        :style="{ width: canvasW + 'px', height: canvasW + 'px' }"
+        @mousedown.stop="selectForPreview"
+      >
+        <iframe
+          class="page-thumb-frame"
+          :key="previewFrameKey"
+          :srcdoc="previewSrcdoc"
+          sandbox="allow-scripts"
+          :style="thumbFrameStyle"
+          title="Miniatura de la página"
+          tabindex="-1"
+        ></iframe>
+      </div>
+
       <!-- Canvas stays behind the spinner -->
       <canvas
+        v-else
         ref="canvasEl"
         class="border border-1 rounded rounded-1 shadow-sm"
         :width="canvasW"
@@ -163,6 +197,7 @@ import { useAllUtil } from '@/stores/allUtilStore.js'
 import { useGeneration } from '@/stores/generationStore.js'
 import { useInfoStore } from '@/stores/infoStore.js'
 import { useCamera } from '@/stores/cameraStore.js'
+import { previewDocument } from '@/lib/pageHtml.js'
 
 const emit = defineEmits(['remove', 'selection-changed']) // or whatever event you want to emit
 
@@ -182,6 +217,34 @@ const nodeEl = ref(null)
 const nodeTagsRef = ref(null)
 let fabricCanvas = null
 const { alt } = props
+const isHtmlAlt = computed(() => alt.artifactType !== 'image')
+const htmlSource = computed(() => props.alt.htmlContent || '')
+const previewSrcdoc = computed(() =>
+  isHtmlAlt.value ? previewDocument(htmlSource.value) : '',
+)
+const previewFrameKey = computed(
+  () => `${props.alt.id}:${htmlSource.value.length}:${htmlSource.value.slice(0, 48)}`,
+)
+const THUMB_PAGE_W = 1280
+const THUMB_PAGE_H = 900
+const thumbFrameStyle = computed(() => {
+  const scale = canvasW.value / THUMB_PAGE_W
+  return {
+    width: `${THUMB_PAGE_W}px`,
+    height: `${THUMB_PAGE_H}px`,
+    transform: `scale(${scale})`,
+    transformOrigin: 'top left',
+    pointerEvents: 'none',
+    border: 0,
+    background: '#fff',
+  }
+})
+function selectForPreview() {
+  nodeStore.lastSelectedIndex = props.alt.id
+  if (!nodeStore.selectedIndices.includes(props.alt.id)) {
+    nodeStore.selectedIndices = [props.alt.id]
+  }
+}
 const infoStore = useInfoStore() // Import infoStore to access property tags
 const canvasContainer = ref(null)
 const totalEdgeUrl = ref('')
@@ -356,6 +419,13 @@ function handleHorizontalScroll(event) {
   }
 }
 onMounted(() => {
+  if (isHtmlAlt.value) {
+    setTimeout(() => {
+      saveState()
+    }, 100)
+    return
+  }
+
   fabricCanvas = markRaw(
     new fabric.Canvas(canvasEl.value, {
       isDrawingMode: false,
@@ -772,8 +842,8 @@ defineExpose({
 })
 
 function applyToFullImg() {
-  if (allUtilStore.isToolTip) {
-    lassoPayload.value.type = 'full-img'
+  if (allUtilStore.isToolTip || isHtmlAlt.value) {
+    lassoPayload.value.type = isHtmlAlt.value ? 'html' : 'full-img'
     saveState()
     transformImage()
     allUtilStore.isLassoMode = false
@@ -844,6 +914,14 @@ watch(
   () => nodeStore.requestCanvasData.status,
   (shouldSend) => {
     if (shouldSend && nodeStore.requestCanvasData.altId === alt.id) {
+      if (isHtmlAlt.value) {
+        nodeStore.receiveCanvasData({
+          type: 'html',
+          htmlContent: alt.htmlContent || '',
+          altId: alt.id,
+        })
+        return
+      }
       if (lassoPayload.value.type === 'lasso') {
         // if there is lasso path
 
@@ -940,6 +1018,7 @@ watch(
 watch(
   () => allUtilStore.isLassoMode,
   (newVal) => {
+    if (!fabricCanvas) return
     lassoStart = newVal
     fabricCanvas.forEachObject((obj) => {
       obj.selectable = !newVal
@@ -965,6 +1044,7 @@ watch(
   () => nodeStore.addAltImgPayload,
   (newPayload) => {
     if (alt.id !== newPayload.altId) return
+    if (isHtmlAlt.value || !fabricCanvas) return
 
     const img = new Image()
     img.src = newPayload.url
@@ -1034,7 +1114,24 @@ watch(
   },
 )
 
+watch(
+  () => nodeStore.addAltHtmlPayload,
+  (newPayload) => {
+    if (!newPayload || alt.id !== newPayload.altId) return
+    alt.artifactType = 'html'
+    alt.htmlContent = newPayload.html || ''
+    nodeStore.lastSelectedIndex = alt.id
+    saveState()
+    allUtilStore.isLassoMode = false
+  },
+  { deep: true },
+)
+
 async function loadCanvasState(state) {
+  if (isHtmlAlt.value) {
+    alt.htmlContent = typeof state === 'string' ? state : ''
+    return
+  }
   return new Promise((resolve, reject) => {
     if (!state) {
       console.warn('Attempted to load a null or undefined state.')
@@ -1064,6 +1161,11 @@ async function loadCanvasState(state) {
 async function saveState() {
   if (isLoadingState.value) return
 
+  if (isHtmlAlt.value) {
+    nodeStore.saveState(alt.id, alt.htmlContent || '')
+    return
+  }
+  if (!fabricCanvas) return
   const canvasState = JSON.stringify(fabricCanvas.toJSON(['idInLayers']))
   nodeStore.saveState(alt.id, canvasState)
 }
@@ -1088,7 +1190,11 @@ async function undo(event) {
 }
 
 function exportAltToFreeCanv(event) {
-  if (fabricCanvas.getObjects().length > 0) {
+  if (isHtmlAlt.value) {
+    alert('HTML pages stay in the node preview. Export to Free Canvas is for images.')
+    return
+  }
+  if (fabricCanvas && fabricCanvas.getObjects().length > 0) {
     // place the exported image up-left of the cursor, in world coordinates
     const cursor = camera.screenToWorld(event.clientX, event.clientY)
     const x = cursor.x - fabricCanvas.getWidth()
@@ -1304,6 +1410,20 @@ function stopResize() {
 </script>
 
 <style scoped>
+.page-thumb {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+  z-index: 1;
+}
+
+.page-thumb-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+}
+
 .node {
   width: v-bind('nodeW + "px"');
   height: v-bind('nodeH + "px"'); /* fixed height */

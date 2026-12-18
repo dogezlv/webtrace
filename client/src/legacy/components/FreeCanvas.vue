@@ -21,17 +21,8 @@
   >
     <img :src="cutoutTooltip.imageData" alt="cutout" />
   </div>
-  <div
-    class="border border-black rounded-1 p-1 position-fixed bottom-0 start-50 translate-middle-x d-flex justify-content-center"
-    style="z-index: 1050; width: max-content; max-width: calc(100vw - 32px)"
-  >
-    <VisualTool
-      @removeBg="removeBg"
-      @forwardLayer="forwardOneLayer"
-      @backwardLayer="backwardOneLayer"
-      @exportBranchTags="exportBranchTags"
-      @loadImg="(payload) => loadImgFromUrl(payload.filepath, payload.id)"
-    ></VisualTool>
+  <div class="toolbar-dock">
+    <VisualTool @exportBranchTags="exportBranchTags"></VisualTool>
   </div>
 </template>
 
@@ -128,7 +119,11 @@ watch(
 )
 // The canvas always fills the window; the camera decides which part of the world it shows
 function fitCanvasToWindow() {
-  if (canvas) resizeFabric(window.innerWidth, window.innerHeight)
+  if (!canvas) return
+  const host = document.querySelector('.canvas-stage')
+  const width = host?.clientWidth || window.innerWidth
+  const height = host?.clientHeight || window.innerHeight
+  resizeFabric(width, height)
 }
 
 function syncViewport() {
@@ -390,13 +385,19 @@ function extractLassoArea(lassoPath) {
   }
 }
 
+let stageObserver = null
+
 onMounted(() => {
+  const host = document.querySelector('.canvas-stage')
+  const initialW = host?.clientWidth || window.innerWidth
+  const initialH = host?.clientHeight || window.innerHeight
+
   // Initialize Fabric Canvas with markRaw to avoid Vue reactivity overhead
   canvas = markRaw(
     new fabric.Canvas($('freeCanvas'), {
       isDrawingMode: false,
-      width: window.innerWidth,
-      height: window.innerHeight,
+      width: initialW,
+      height: initialH,
       hoverCursor: 'pointer',
       selection: true,
       targetFindTolerance: 2,
@@ -407,6 +408,10 @@ onMounted(() => {
   syncViewport()
   registerFreeCanvasBounds(sceneBounds)
   window.addEventListener('resize', fitCanvasToWindow)
+  if (host && typeof ResizeObserver !== 'undefined') {
+    stageObserver = new ResizeObserver(() => fitCanvasToWindow())
+    stageObserver.observe(host)
+  }
   canvas.on('mouse:down', function (opt) {
     if (lassoStart === true) {
       // Check if clicking on existing lasso area
@@ -619,6 +624,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', fitCanvasToWindow)
+  stageObserver?.disconnect()
+  stageObserver = null
   registerFreeCanvasBounds(() => null)
   // Clean up hover overlay and reset state
   removeHoverOverlay()
@@ -644,11 +651,27 @@ body {
   width: 100%;
 }
 
-/* the free canvas fills the window; the camera pans/zooms its contents */
+/* the free canvas fills the left stage; the camera pans/zooms its contents */
 .free-canvas-container {
-  position: fixed !important;
+  position: absolute !important;
   top: 0;
   left: 0;
+}
+
+.toolbar-dock {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1050;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  border: 1px solid #000;
+  border-radius: 0.25rem;
+  padding: 0.25rem;
+  background: #fff;
+  display: flex;
+  justify-content: center;
 }
 
 /* Space held: ready to pan; dragging: panning */

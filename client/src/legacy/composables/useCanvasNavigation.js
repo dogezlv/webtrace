@@ -4,7 +4,7 @@ import { useNode } from '@/stores/nodeStore.js'
 
 // UI that scrolls by itself: plain wheel events there are left alone
 const SELF_SCROLLING =
-  '.palette-panel, .review-prompt-modal, textarea, select, .dropdown-menu, .popover'
+  '.palette-panel, .page-preview-panel, .review-prompt-modal, textarea, select, .dropdown-menu, .popover'
 const ZOOM_STEP = 1.2
 
 // Free canvas content bounds (world coords), registered by FreeCanvas
@@ -48,6 +48,7 @@ export function useCanvasNavigation() {
 
   function onWheel(e) {
     if (e.defaultPrevented) return // e.g. a node's tag row scrolling sideways
+    if (e.target.closest?.('.page-preview-panel')) return
     const zoomGesture = e.ctrlKey || e.metaKey // trackpad pinch arrives as ctrl + wheel
     if (!zoomGesture && e.target.closest?.(SELF_SCROLLING)) return
     e.preventDefault()
@@ -85,6 +86,7 @@ export function useCanvasNavigation() {
   }
 
   function onMouseDown(e) {
+    if (e.target.closest?.('.page-preview-panel')) return
     if (e.button === 1 || (e.button === 0 && spaceDown)) startPan(e)
   }
 

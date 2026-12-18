@@ -1,7 +1,17 @@
 /static/*.png
 /static/**/*.png
 .env
+.env.*
+!.env.example
 /client/*.md
 /client/.*/
 /client/dist/
+/client/node_modules/
 __pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+.idea/
+.claude/
+.cursor/

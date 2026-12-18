@@ -36,31 +36,43 @@ export const useCamera = defineStore('camera', () => {
     y.value = sy - world.y * z
   }
 
-  // Zoom around the middle of the window (toolbar buttons and shortcuts)
+  function stageSize() {
+    const host = document.querySelector('.canvas-stage')
+    return {
+      width: host?.clientWidth || window.innerWidth,
+      height: host?.clientHeight || window.innerHeight,
+    }
+  }
+
+  // Zoom around the middle of the canvas stage (toolbar buttons and shortcuts)
   function zoomBy(factor) {
-    zoomAt(window.innerWidth / 2, window.innerHeight / 2, zoom.value * factor)
+    const { width, height } = stageSize()
+    zoomAt(width / 2, height / 2, zoom.value * factor)
   }
 
   function resetZoom() {
-    zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1)
+    const { width, height } = stageSize()
+    zoomAt(width / 2, height / 2, 1)
   }
 
-  // Fit a world rectangle into the window, leaving room for the bottom toolbar
+  // Fit a world rectangle into the canvas stage, leaving room for the bottom toolbar
   function fitRect({ left, top, right, bottom }, padding = 60, bottomInset = 80) {
     const w = right - left
     const h = bottom - top
     if (!(w > 0 && h > 0)) return
-    const availW = window.innerWidth - padding * 2
-    const availH = window.innerHeight - padding * 2 - bottomInset
+    const { width: stageW, height: stageH } = stageSize()
+    const availW = stageW - padding * 2
+    const availH = stageH - padding * 2 - bottomInset
     const z = clampZoom(Math.min(availW / w, availH / h, 1))
     zoom.value = z
     x.value = padding + (availW - w * z) / 2 - left * z
     y.value = padding + (availH - h * z) / 2 - top * z
   }
 
-  // World position at the centre of the window
+  // World position at the centre of the canvas stage
   function viewCenter() {
-    return screenToWorld(window.innerWidth / 2, window.innerHeight / 2)
+    const { width, height } = stageSize()
+    return screenToWorld(width / 2, height / 2)
   }
 
   return {
